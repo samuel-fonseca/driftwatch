@@ -159,6 +159,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
+	// Public, read-only and cookie-free, so any site may embed the stream.
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 
 	if err := send("retry: 2000\n: connected\n\n"); err != nil {
 		return
