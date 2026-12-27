@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -83,7 +84,7 @@ func main() {
 	pipelineDone := make(chan struct{})
 	go func() {
 		defer close(pipelineDone)
-		if err := p.Run(ctx); err != nil {
+		if err := p.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("pipe stopped: %v", err)
 		}
 	}()
