@@ -28,7 +28,21 @@ The service listens on `:8080` (configurable via `APP_PORT`):
 | `/stream`         | SSE stream of divergence signals         |
 | `/stats`          | JSON snapshot of pipeline counters       |
 | `/metrics`        | Prometheus metrics                       |
-| `/debug/pprof/*`  | Standard Go profiling endpoints          |
+| `/debug/pprof/*`  | Go profiling, only with `APP_DEBUG=true` |
+
+Compose publishes ports on `127.0.0.1` only, so the service is not reachable
+from other machines without a proxy or tunnel in front of it.
+
+`STORE_DRIVER` selects where quotes are stored:
+
+| Value      | Behaviour                                                      |
+| ---------- | -------------------------------------------------------------- |
+| `postgres` | Default. Compose starts Postgres alongside the app             |
+| `file`     | Appends NDJSON to `FILE_STORE_PATH`; the file is never rotated |
+| `none`     | Discards quotes; no database needed                            |
+
+Under Compose, keep `COMPOSE_PROFILES=${STORE_DRIVER}` in `.env`: it is what
+starts Postgres only when it is needed.
 
 Watch signals as they're detected:
 
