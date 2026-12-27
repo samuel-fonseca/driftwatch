@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log"
@@ -63,8 +64,9 @@ func main() {
 	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 
+	port := cmp.Or(os.Getenv("APP_PORT"), "8080")
 	server := &http.Server{
-		Addr:              ":8080",
+		Addr:              ":" + port,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -78,7 +80,7 @@ func main() {
 	}()
 
 	go func() {
-		log.Println("listening on :8080 (GET /stream for signals, /stats for pipeline stats)")
+		log.Printf("listening on :%s (GET /stream for signals, /stats for pipeline stats)", port)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("server error: %v", err)
 		}

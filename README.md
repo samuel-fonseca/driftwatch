@@ -48,6 +48,8 @@ go run ./cmd/driftwatch
 go test -race ./...          # full suite
 go vet ./...
 go test -bench=. -benchmem -run=^$ ./...
+
+DRIFTWATCH_TEST_REUSE_PG=1 go test ./internal/store/psql/   # reuse the Postgres container between runs
 ```
 
 CI runs build, vet, and the race-enabled test suite on every push and pull

@@ -73,7 +73,10 @@ survive `-count=3` — repeated runs are how the no-sleep rule below is enforced
   declare methods on production types from a test file; drain the buffer with
   `TakeBatch` and read counters through `Stats()`.
 - `internal/store/psql` needs Docker (testcontainers). Without it each test
-  skips with a reason — do not make it silently report zero tests.
+  skips with a reason — do not make it silently report zero tests. Starting
+  the container is most of that package's runtime; `DRIFTWATCH_TEST_REUSE_PG=1`
+  keeps one alive between runs (~2.2s to ~1.0s) at the cost of leaving it
+  running. Leave it unset in CI.
 
 ## Invariants that break silently
 
