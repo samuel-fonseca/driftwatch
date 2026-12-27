@@ -1,7 +1,10 @@
 package hub
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -161,6 +164,103 @@ func TestClientDisconnectUnsubscribes(t *testing.T) {
 	waitForSubscribers(t, h, 0)
 }
 
+// waitForIdle blocks until every ServeHTTP call has returned.
+func waitForIdle(t *testing.T, h *Hub) {
+	t.Helper()
+
+	deadline := time.Now().Add(wait)
+	for time.Now().Before(deadline) {
+		if h.active.Load() == 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("%d handlers still running after %v, want 0", h.active.Load(), wait)
+}
+
+// The stream is public and unauthenticated, so the cap is what stops one
+// client from opening connections until the host runs out.
+func TestServeHTTPCapsConcurrentStreams(t *testing.T) {
+	h := New()
+	h.maxStreams = 2
+	server := serve(t, h)
+
+	first := hubtest.Subscribe(t, server.URL)
+	second := hubtest.Subscribe(t, server.URL)
+	waitForSubscribers(t, h, 2)
+
+	// More than one refusal, so a rejected request that leaked its slot or
+	// released someone else's would show up below.
+	for range 3 {
+		resp, err := http.Get(server.URL)
+		if err != nil {
+			t.Fatalf("GET over the cap: %v", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("status over the cap = %d, want %d", resp.StatusCode, http.StatusServiceUnavailable)
+		}
+	}
+	if got := h.Stats().Subscribers; got != 2 {
+		t.Errorf("Subscribers = %d after refusals, want the original 2", got)
+	}
+
+	first.Close()
+	second.Close()
+	waitForIdle(t, h)
+
+	if got := hubtest.Subscribe(t, server.URL).Resp.StatusCode; got != http.StatusOK {
+		t.Errorf("status once slots were freed = %d, want %d", got, http.StatusOK)
+	}
+}
+
+// A client that connects and never reads fills the socket buffers and blocks
+// the handler inside a write, where neither kill nor a disconnect can reach it.
+func TestStalledClientIsReleasedByWriteDeadline(t *testing.T) {
+	h := New()
+	h.writeTimeout = 50 * time.Millisecond
+	server := serve(t, h)
+
+	conn, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("dialing the server: %v", err)
+	}
+	// Runs before server.Close, which would otherwise wait on this
+	// connection forever if the deadline regressed.
+	t.Cleanup(func() { conn.Close() })
+
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
+		t.Fatalf("sending the request: %v", err)
+	}
+	waitForSubscribers(t, h, 1)
+
+	// Far more than loopback socket buffers hold, in few enough events that
+	// none are dropped -- so eviction cannot be what ends the handler.
+	payload := bytes.Repeat([]byte("x"), 1<<20)
+	for range subscriberBufferSize {
+		h.Publish(Event{Data: payload})
+	}
+
+	waitForIdle(t, h)
+	if got := h.Stats(); got.Subscribers != 0 || got.Dropped != 0 || got.Evicted != 0 {
+		t.Errorf("stats = %+v, want no subscribers, drops or evictions", got)
+	}
+}
+
+// The deadline bounds each write, not the stream: setting it only once would
+// cut off every healthy client after writeTimeout.
+func TestHealthyStreamOutlivesWriteTimeout(t *testing.T) {
+	h := New()
+	h.writeTimeout = 200 * time.Millisecond
+	h.heartbeat = 20 * time.Millisecond
+	server := serve(t, h)
+	stream := hubtest.Subscribe(t, server.URL)
+
+	for start := time.Now(); time.Since(start) < 2*h.writeTimeout; {
+		stream.Next(wait)
+	}
+}
+
 // blockingWriter serves the SSE preamble and then stalls, standing in for a
 // client whose socket has stopped draining. A recorder cannot do this: it
 // accepts writes instantly, which makes ServeHTTP a perfectly healthy reader
@@ -189,10 +289,10 @@ func (w *blockingWriter) Flush()              {}
 func (w *blockingWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	w.writes++
-	// The preamble is two writes; stall on everything after it, so the
+	// The preamble is one write; stall on everything after it, so the
 	// subscriber is registered before it wedges.
-	stall := w.writes > 2
-	first := w.writes == 3
+	stall := w.writes > 1
+	first := w.writes == 2
 	w.mu.Unlock()
 
 	if stall {
@@ -237,6 +337,11 @@ func TestEvictedSubscribersHandlerReturns(t *testing.T) {
 
 	if got := h.Stats().Evicted; got != 1 {
 		t.Fatalf("Evicted = %d, want 1", got)
+	}
+	// Gone from the subscriber map, but its connection is still held, so it
+	// must still count against maxStreams.
+	if got := h.active.Load(); got != 1 {
+		t.Errorf("active = %d while the evicted handler is blocked, want 1", got)
 	}
 
 	// Let the stalled write finish; ServeHTTP should then see the kill

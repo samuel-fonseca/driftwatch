@@ -1,13 +1,17 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/pprof"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -20,6 +24,9 @@ import (
 	"github.com/samuel-fonseca/driftwatch/internal/source/binance"
 	"github.com/samuel-fonseca/driftwatch/internal/source/bitfinex"
 	"github.com/samuel-fonseca/driftwatch/internal/source/kraken"
+	"github.com/samuel-fonseca/driftwatch/internal/store"
+	"github.com/samuel-fonseca/driftwatch/internal/store/ndjson"
+	"github.com/samuel-fonseca/driftwatch/internal/store/none"
 	"github.com/samuel-fonseca/driftwatch/internal/store/psql"
 )
 
@@ -34,9 +41,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	st, err := psql.Open(os.Getenv("DATABASE_URL"))
+	st, err := openStore(os.Getenv("STORE_DRIVER"))
 	if err != nil {
-		log.Fatalf("open failed: %v", err)
+		log.Fatalf("store open failed: %v", err)
 	}
 	defer st.Close()
 
@@ -58,13 +65,18 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(p.Stats())
 	})
-	mux.HandleFunc("/debug/pprof/", pprof.Index)
-	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
-	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
-	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	// register debug routes
+	if debugEnabled() {
+		log.Println("debugging enabled. Registering pprof routes...")
+		mux.HandleFunc("/debug/pprof/", pprof.Index)
+		mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+		mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+		mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	}
 
+	port := cmp.Or(os.Getenv("APP_PORT"), "8080")
 	server := &http.Server{
-		Addr:              ":8080",
+		Addr:              ":" + port,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -72,13 +84,13 @@ func main() {
 	pipelineDone := make(chan struct{})
 	go func() {
 		defer close(pipelineDone)
-		if err := p.Run(ctx); err != nil {
+		if err := p.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("pipe stopped: %v", err)
 		}
 	}()
 
 	go func() {
-		log.Println("listening on :8080 (GET /stream for signals, /stats for pipeline stats)")
+		log.Printf("listening on :%s (GET /stream for signals, /stats for pipeline stats)", port)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("server error: %v", err)
 		}
@@ -96,4 +108,24 @@ func main() {
 	<-pipelineDone
 
 	log.Println("shutdown complete")
+}
+
+func debugEnabled() bool {
+	enabled, _ := strconv.ParseBool(os.Getenv("APP_DEBUG"))
+	return enabled
+}
+
+func openStore(driver string) (store.Store, error) {
+	driver = cmp.Or(driver, "postgres")
+	log.Printf("store selected: %s", driver)
+	switch driver {
+	case "", "postgres":
+		return psql.Open(os.Getenv("DATABASE_URL"))
+	case "file":
+		return ndjson.Open(os.Getenv("FILE_STORE_PATH"))
+	case "none":
+		return none.Open()
+	default:
+		return nil, fmt.Errorf("unknown STORE_DRIVER %q (want postgres, file, or none)", driver)
+	}
 }

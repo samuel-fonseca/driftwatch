@@ -36,30 +36,49 @@ var (
 
 func TestMain(m *testing.M) { os.Exit(runTests(m)) }
 
+// reuseEnv, when set, keeps one Postgres container alive between `go test`
+// runs under reuseName instead of creating and tearing one down each time.
+// Starting and terminating the container is most of this package's wall time
+// -- reuse takes a warm run from roughly 2.2s to 1.0s -- but it leaves the
+// container running afterwards, so it stays opt-in and CI keeps a clean one
+// per run. Every test resets the schema regardless, so a reused container
+// does not leak state between runs.
+const (
+	reuseEnv  = "DRIFTWATCH_TEST_REUSE_PG"
+	reuseName = "driftwatch-psql-test"
+)
+
 func runTests(m *testing.M) int {
 	ctx := context.Background()
 
-	container, err := tcpostgres.Run(ctx,
-		"postgres:16-alpine",
+	reuse := os.Getenv(reuseEnv) != ""
+	opts := []testcontainers.ContainerCustomizer{
 		tcpostgres.WithDatabase("driftwatch"),
 		tcpostgres.WithUsername("driftwatch"),
 		tcpostgres.WithPassword("driftwatch"),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).
-				WithStartupTimeout(30*time.Second),
+				WithStartupTimeout(30 * time.Second),
 		),
-	)
+	}
+	if reuse {
+		opts = append(opts, testcontainers.WithReuseByName(reuseName))
+	}
+
+	container, err := tcpostgres.Run(ctx, "postgres:16-alpine", opts...)
 	if err != nil {
 		// The pure-function tests still run; everything else skips.
 		dbErr = fmt.Errorf("starting postgres container: %w", err)
 		return m.Run()
 	}
-	defer func() {
-		if err := testcontainers.TerminateContainer(container); err != nil {
-			fmt.Printf("terminating postgres container: %v\n", err)
-		}
-	}()
+	if !reuse {
+		defer func() {
+			if err := testcontainers.TerminateContainer(container); err != nil {
+				fmt.Printf("terminating postgres container: %v\n", err)
+			}
+		}()
+	}
 
 	testDSN, err = container.ConnectionString(ctx, "sslmode=disable")
 	if err != nil {

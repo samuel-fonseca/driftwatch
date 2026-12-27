@@ -11,7 +11,6 @@ import (
 const (
 	dropBudget           = 256
 	subscriberBufferSize = 64
-	heartbeatInterval    = 15 * time.Second
 )
 
 type Event struct {
@@ -32,13 +31,20 @@ type Hub struct {
 	published   int64
 	dropped     int64
 	evicted     int64
+	active      atomic.Int64
 	heartbeat   time.Duration
+
+	// Set in New; fields so tests can shrink them.
+	maxStreams   int64
+	writeTimeout time.Duration
 }
 
 func New() *Hub {
 	return &Hub{
-		subscribers: make(map[int64]*subscriber),
-		heartbeat:   heartbeatInterval,
+		subscribers:  make(map[int64]*subscriber),
+		heartbeat:    15 * time.Second,
+		maxStreams:   200,
+		writeTimeout: 10 * time.Second,
 	}
 }
 
@@ -124,10 +130,29 @@ func (h *Hub) Publish(e Event) {
 }
 
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	if _, ok := w.(http.Flusher); !ok {
 		http.Error(w, "Streaming not supported", http.StatusInternalServerError)
 		return
+	}
+
+	// Counts handlers, not subscribers: an evicted subscriber's handler can
+	// still be blocked in a write, holding its connection.
+	if h.active.Add(1) > h.maxStreams {
+		h.active.Add(-1)
+		http.Error(w, "too many streams", http.StatusServiceUnavailable)
+		return
+	}
+	defer h.active.Add(-1)
+
+	rc := http.NewResponseController(w)
+	// The deadline is what frees a handler whose client has stopped reading:
+	// one blocked in a write never gets back to the select to see kill.
+	send := func(format string, args ...any) error {
+		_ = rc.SetWriteDeadline(time.Now().Add(h.writeTimeout))
+		if _, err := fmt.Fprintf(w, format, args...); err != nil {
+			return err
+		}
+		return rc.Flush()
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -135,9 +160,9 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	fmt.Fprintf(w, "retry: 2000\n")
-	fmt.Fprintf(w, ": connected\n\n")
-	flusher.Flush()
+	if err := send("retry: 2000\n: connected\n\n"); err != nil {
+		return
+	}
 
 	id, sub := h.subscribe()
 	defer h.unsubscribe(id)
@@ -154,15 +179,18 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// hopeless, kill.
 			return
 		case <-ticker.C:
-			fmt.Fprintf(w, ": heartbeat\n\n")
-			flusher.Flush()
+			if err := send(": heartbeat\n\n"); err != nil {
+				return
+			}
 
 		case e := <-sub.ch:
+			name := ""
 			if e.Name != "" {
-				fmt.Fprintf(w, "event: %s\n", e.Name)
+				name = "event: " + e.Name + "\n"
 			}
-			fmt.Fprintf(w, "data: %s\n\n", e.Data)
-			flusher.Flush()
+			if err := send("%sdata: %s\n\n", name, e.Data); err != nil {
+				return
+			}
 		}
 	}
 }
