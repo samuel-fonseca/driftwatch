@@ -14,6 +14,8 @@ RUN apk add --no-cache ca-certificates && \
     adduser -D -u 10001 driftwatch
 COPY --from=build /out/driftwatch /usr/local/bin/driftwatch
 
+RUN mkdir /data && chown driftwatch /data
+
 USER driftwatch
 EXPOSE 8080
 ENTRYPOINT ["driftwatch"]

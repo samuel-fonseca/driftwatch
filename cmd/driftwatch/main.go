@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/pprof"
@@ -22,6 +23,9 @@ import (
 	"github.com/samuel-fonseca/driftwatch/internal/source/binance"
 	"github.com/samuel-fonseca/driftwatch/internal/source/bitfinex"
 	"github.com/samuel-fonseca/driftwatch/internal/source/kraken"
+	"github.com/samuel-fonseca/driftwatch/internal/store"
+	"github.com/samuel-fonseca/driftwatch/internal/store/ndjson"
+	"github.com/samuel-fonseca/driftwatch/internal/store/none"
 	"github.com/samuel-fonseca/driftwatch/internal/store/psql"
 )
 
@@ -36,9 +40,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	st, err := psql.Open(os.Getenv("DATABASE_URL"))
+	st, err := openStore(os.Getenv("STORE_DRIVER"))
 	if err != nil {
-		log.Fatalf("open failed: %v", err)
+		log.Fatalf("store open failed: %v", err)
 	}
 	defer st.Close()
 
@@ -62,7 +66,7 @@ func main() {
 	})
 	// register debug routes
 	if debugEnabled() {
-		log.Println("Debugging enabled. Registering pprof routes...")
+		log.Println("debugging enabled. Registering pprof routes...")
 		mux.HandleFunc("/debug/pprof/", pprof.Index)
 		mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
 		mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
@@ -108,4 +112,19 @@ func main() {
 func debugEnabled() bool {
 	enabled, _ := strconv.ParseBool(os.Getenv("APP_DEBUG"))
 	return enabled
+}
+
+func openStore(driver string) (store.Store, error) {
+	driver = cmp.Or(driver, "postgres")
+	log.Printf("store selected: %s", driver)
+	switch driver {
+	case "", "postgres":
+		return psql.Open(os.Getenv("DATABASE_URL"))
+	case "file":
+		return ndjson.Open(os.Getenv("FILE_STORE_PATH"))
+	case "none":
+		return none.Open()
+	default:
+		return nil, fmt.Errorf("unknown STORE_DRIVER %q (want postgres, file, or none)", driver)
+	}
 }
