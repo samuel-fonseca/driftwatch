@@ -9,6 +9,7 @@ import (
 	"net/http/pprof"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -59,10 +60,14 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(p.Stats())
 	})
-	mux.HandleFunc("/debug/pprof/", pprof.Index)
-	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
-	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
-	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	// register debug routes
+	if debugEnabled() {
+		log.Println("Debugging enabled. Registering pprof routes...")
+		mux.HandleFunc("/debug/pprof/", pprof.Index)
+		mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+		mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+		mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	}
 
 	port := cmp.Or(os.Getenv("APP_PORT"), "8080")
 	server := &http.Server{
@@ -98,4 +103,9 @@ func main() {
 	<-pipelineDone
 
 	log.Println("shutdown complete")
+}
+
+func debugEnabled() bool {
+	enabled, _ := strconv.ParseBool(os.Getenv("APP_DEBUG"))
+	return enabled
 }
