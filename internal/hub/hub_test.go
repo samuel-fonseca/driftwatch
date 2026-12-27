@@ -61,6 +61,8 @@ func TestServeHTTPSetsStreamingHeaders(t *testing.T) {
 		// Without this, an nginx in front of the app buffers the stream and
 		// events arrive in bursts minutes late, or not at all.
 		{"X-Accel-Buffering", "no"},
+		// Without this, browsers refuse to let another origin read the stream.
+		{"Access-Control-Allow-Origin", "*"},
 	}
 	for _, c := range cases {
 		if got := stream.Resp.Header.Get(c.header); got != c.want {
