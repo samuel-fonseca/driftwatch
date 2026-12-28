@@ -196,6 +196,7 @@ func (d *Detector) Observe(q quote.Quote) *Signal {
 		d.collided[q.Market] = struct{}{}
 		return nil
 	}
+	delete(d.collided, q.Market)
 
 	if bestBid.Price <= bestAsk.Price {
 		d.suppressedNotCrossed++

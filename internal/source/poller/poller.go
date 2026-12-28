@@ -105,7 +105,7 @@ func (p *Poller) poll(ctx context.Context, out chan<- quote.Quote) error {
 			}
 		}
 
-		if err := backoff.Sleep(ctx, backoff.Jitter(backoffDuration)); err != nil {
+		if err := backoff.Sleep(ctx, tuning.PollInterval); err != nil {
 			return fmt.Errorf("sleeping %w", err)
 		}
 		backoffDuration = tuning.InitialBackoff

@@ -439,6 +439,33 @@ func TestRunPollsRepeatedly(t *testing.T) {
 	waitForRequests(t, server, 3)
 }
 
+func TestRunWaitsPollIntervalAfterSuccess(t *testing.T) {
+	server := newScriptedServer(t, func(int32) (int, string) {
+		return http.StatusOK, tickBody
+	})
+
+	cfg := testConfig(server.URL, staticLoader(testTable))
+	cfg.Tuning.PollInterval = 500 * time.Millisecond
+	cfg.Tuning.InitialBackoff = 10 * time.Millisecond
+
+	p := New(cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	out := make(chan quote.Quote, 128)
+	go func() {
+		for range out {
+		}
+	}()
+	go p.Run(ctx, out)
+	waitForRequests(t, server, 1)
+	time.Sleep(200 * time.Millisecond)
+	requestsCount := server.requests.Load()
+	if requestsCount > 1 {
+		t.Errorf("expected 1 request. %d have been sent out.", requestsCount)
+	}
+}
+
 // A venue being briefly unreachable is normal operation, not a reason to give
 // up on it for the life of the process.
 func TestRunRecoversAfterTransientFailures(t *testing.T) {
