@@ -158,7 +158,7 @@ var (
 	)
 	divergenceMarketsCollidedDesc = prometheus.NewDesc(
 		"driftwatch_divergence_markets_collided",
-		"Markets that have tripped the collision ratio",
+		"Markets whose latest price comparison exceeded the collision ratio",
 		nil, nil,
 	)
 	divergenceMarketsTrackedDesc = prometheus.NewDesc(

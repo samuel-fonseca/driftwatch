@@ -122,7 +122,7 @@ driftwatch_dedupe_size 24
 # HELP driftwatch_divergence_emitted_total Total divergence emitted events
 # TYPE driftwatch_divergence_emitted_total counter
 driftwatch_divergence_emitted_total 32
-# HELP driftwatch_divergence_markets_collided Markets that have tripped the collision ratio
+# HELP driftwatch_divergence_markets_collided Markets whose latest price comparison exceeded the collision ratio
 # TYPE driftwatch_divergence_markets_collided gauge
 driftwatch_divergence_markets_collided 43
 # HELP driftwatch_divergence_markets_crossable Markets with a live bid and a live ask on different venues

@@ -319,6 +319,32 @@ func TestCollidedTickerIsSuppressed(t *testing.T) {
 	}
 }
 
+// Collided used to be add-only, so one junk quote in a thin book kept a market
+// on /stats until restart, burying the tickers that really do collide.
+func TestCollidedClearsWhenPricesAgreeAgain(t *testing.T) {
+	d := newDetector()
+
+	observe(d, quotetest.Bid("binance", "BTC-USD", 100.00))
+	observe(d, quotetest.Bid("bitfinex", "BTC-USD", 1.00))
+	observe(d, quotetest.Ask("kraken", "BTC-USD", 101.00))
+
+	if got := d.Collided(); len(got) != 1 || got[0] != "BTC-USD" {
+		t.Fatalf("Collided() = %v, want [BTC-USD] while the bids disagree", got)
+	}
+
+	before := d.Stats()
+	observe(d, quotetest.Bid("bitfinex", "BTC-USD", 99.90))
+	after := d.Stats()
+
+	assertSuppressedBy(t, before, after, "not crossed")
+	if got := d.Collided(); len(got) != 0 {
+		t.Errorf("Collided() = %v, want it empty once the bids agree", got)
+	}
+	if got := after.MarketsCollided; got != 0 {
+		t.Errorf("MarketsCollided = %d, want 0", got)
+	}
+}
+
 // Prices on one side span a ratio of at least 1 by definition, so a ratio of
 // 1 or below would flag every book and silence the detector entirely. Treat
 // those as disabled instead -- failing open beats suppressing everything.
